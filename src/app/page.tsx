@@ -131,9 +131,12 @@ export default function Home() {
     const { data: conversation, error } = await supabase.from("conversations")
       .insert({ kind, title: kind === "group" ? title.trim() : null, created_by: user.id }).select().single();
     if (error || !conversation) { setNotice(error?.message || "Не удалось создать чат"); return; }
-    const rows = [{ conversation_id: conversation.id, user_id: user.id, role: "owner" }, ...members.map(p => ({ conversation_id: conversation.id, user_id: p.id, role: "member" }))];
-    const { error: memberError } = await supabase.from("conversation_members").insert(rows);
-    if (memberError) { setNotice(memberError.message); return; }
+    const { error: ownerError } = await supabase.from("conversation_members").insert({ conversation_id: conversation.id, user_id: user.id, role: "owner" });
+    if (ownerError) { setNotice(ownerError.message); return; }
+    if (members.length) {
+      const { error: memberError } = await supabase.from("conversation_members").insert(members.map(p => ({ conversation_id: conversation.id, user_id: p.id, role: "member" })));
+      if (memberError) { setNotice(memberError.message); return; }
+    }
     setShowPeople(false); setShowGroup(false); setSearch(""); setPeople([]); setGroupUsers([]); setGroupName("");
     await loadConversations(user.id);
     setActiveId(conversation.id); setMobileChat(true);
