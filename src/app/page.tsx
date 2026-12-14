@@ -109,7 +109,7 @@ export default function Home() {
   async function submitAuth(e: FormEvent) {
     e.preventDefault(); setBusy(true); setNotice("");
     const result = mode === "signup"
-      ? await supabase.auth.signUp({ email, password, options: { data: { display_name: displayName.trim() || email.split("@")[0] }, emailRedirectTo: "https://nexus-mesenger.vercel.app" } })
+      ? await supabase.auth.signUp({ email, password, options: { data: { display_name: displayName.trim() || email.split("@")[0] }, emailRedirectTo: "https://nexus-mesenger.vercel.app/auth/callback" } })
       : await supabase.auth.signInWithPassword({ email, password });
     setBusy(false);
     if (result.error) setNotice(result.error.message);
