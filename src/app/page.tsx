@@ -10,7 +10,7 @@ import { createClient } from "@/lib/supabase/client";
 import type { User } from "@supabase/supabase-js";
 
 type Profile = { id: string; username: string | null; display_name: string; avatar_url: string | null; bio?: string };
-type Conversation = { id: string; kind: "direct" | "group"; title: string | null; updated_at: string; conversation_members: { user_id: string; profiles: Profile | null }[] };
+type Conversation = { id: string; kind: "direct" | "group"; title: string | null; updated_at: string; conversation_members: { user_id: string; profiles: Profile[] | Profile | null }[] };
 type Message = { id: string; conversation_id: string; sender_id: string; body: string; attachment_path: string | null; attachment_name: string | null; created_at: string };
 
 const supabase = createClient();
@@ -42,7 +42,7 @@ export default function Home() {
   const bottomRef = useRef<HTMLDivElement>(null);
 
   const active = conversations.find(c => c.id === activeId) || null;
-  const activePeople = active?.conversation_members?.map(m => m.profiles).filter(Boolean) as Profile[] || [];
+  const activePeople = active?.conversation_members?.flatMap(m => Array.isArray(m.profiles) ? m.profiles : m.profiles ? [m.profiles] : []) || [];
   const activeTitle = active?.kind === "group" ? active.title : (activePeople.find(p => p.id !== user?.id)?.display_name || "Личный чат");
   const filteredConversations = useMemo(() => conversations, [conversations]);
 
@@ -56,7 +56,7 @@ export default function Home() {
       .select("conversation_id, conversations(id,kind,title,updated_at,conversation_members(user_id,profiles(id,username,display_name,avatar_url)))")
       .eq("user_id", id).order("joined_at", { ascending: false });
     if (error) { setNotice(error.message); return; }
-    const list = (data || []).flatMap(row => row.conversations || []) as Conversation[];
+    const list = (data || []).flatMap(row => { const related = row.conversations; return Array.isArray(related) ? related.flat(2) : related ? [related] : []; }) as unknown as Conversation[];
     const unique = Array.from(new Map(list.map(c => [c.id, c])).values());
     setConversations(unique);
     setActiveId(current => current || unique[0]?.id || "");
@@ -181,7 +181,7 @@ export default function Home() {
         <div className="side-search"><Search size={16}/><input placeholder="Найти собеседника..." value={search} onFocus={()=>setShowPeople(true)} onChange={e=>{searchPeople(e.target.value);setShowPeople(true);}}/><button className="search-add" onClick={()=>setShowPeople(true)}><Plus size={16}/></button></div>
         {showPeople && <div className="people-panel"><div className="panel-title"><span>Новый диалог</span><button onClick={()=>{setShowPeople(false);setSearch("");setPeople([]);}}><X size={15}/></button></div><button className="group-create" onClick={()=>setShowGroup(true)}><Users size={16}/> Создать группу</button>{people.map(p=><button className="person-row" key={p.id} onClick={()=>createConversation("direct","",[p])}><span className="avatar">{initials(p.display_name)}</span><span><b>{p.display_name}</b><small>{p.username ? "@"+p.username : "Пользователь NEXUS"}</small></span><ArrowUpRight size={15}/></button>)}{search.trim() && !people.length && <p className="empty-search">Никого не нашли. Попробуй другое имя.</p>}</div>}
         <div className="section-label">СООБЩЕНИЯ <span>{filteredConversations.length}</span></div>
-        <div className="conversation-list">{filteredConversations.map(c=>{const others=c.conversation_members?.map(m=>m.profiles).filter((p):p is Profile=>!!p && p.id!==user.id) || [];const title=c.kind==="group"?c.title:others[0]?.display_name||"Личный чат";return <button key={c.id} className={"conversation-row "+(activeId===c.id?"selected":"")} onClick={()=>{setActiveId(c.id);setMobileChat(true);}}><span className="avatar">{c.kind==="group"?<Users size={17}/>:initials(title||"?")}</span><span className="conversation-meta"><b>{title}</b><small>{c.kind==="group"?"Групповой чат":others[0]?.username?"@"+others[0].username:"Личная беседа"}</small></span><span className="row-time">{timeLabel(c.updated_at)}</span></button>;})}{!filteredConversations.length && <div className="empty-list"><MessageCircle size={24}/><b>Пока тихо</b><span>Найди человека и начни разговор.</span><button onClick={()=>setShowPeople(true)}>Новый диалог</button></div>}</div>
+        <div className="conversation-list">{filteredConversations.map(c=>{const others=c.conversation_members?.flatMap(m=>Array.isArray(m.profiles)?m.profiles:m.profiles?[m.profiles]:[]).filter((p):p is Profile=>!!p && p.id!==user.id) || [];const title=c.kind==="group"?c.title:others[0]?.display_name||"Личный чат";return <button key={c.id} className={"conversation-row "+(activeId===c.id?"selected":"")} onClick={()=>{setActiveId(c.id);setMobileChat(true);}}><span className="avatar">{c.kind==="group"?<Users size={17}/>:initials(title||"?")}</span><span className="conversation-meta"><b>{title}</b><small>{c.kind==="group"?"Групповой чат":others[0]?.username?"@"+others[0].username:"Личная беседа"}</small></span><span className="row-time">{timeLabel(c.updated_at)}</span></button>;})}{!filteredConversations.length && <div className="empty-list"><MessageCircle size={24}/><b>Пока тихо</b><span>Найди человека и начни разговор.</span><button onClick={()=>setShowPeople(true)}>Новый диалог</button></div>}</div>
         <div className="profile-bar"><div className="avatar self">{initials(profile?.display_name || user.email)}</div><div className="profile-meta"><b>{profile?.display_name || user.email}</b><small>В сети</small></div><button className="icon-btn" title="Выйти" onClick={signOut}><LogOut size={17}/></button></div>
       </aside>
 
