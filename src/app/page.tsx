@@ -56,7 +56,7 @@ export default function Home() {
       .select("conversation_id, conversations(id,kind,title,updated_at,conversation_members(user_id,profiles(id,username,display_name,avatar_url)))")
       .eq("user_id", id).order("joined_at", { ascending: false });
     if (error) { setNotice(error.message); return; }
-    const list = (data || []).map(row => row.conversations).filter(Boolean) as Conversation[];
+    const list = (data || []).flatMap(row => row.conversations || []) as Conversation[];
     const unique = Array.from(new Map(list.map(c => [c.id, c])).values());
     setConversations(unique);
     setActiveId(current => current || unique[0]?.id || "");
