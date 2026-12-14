@@ -127,7 +127,7 @@ export default function Home() {
   async function searchPeople(value: string) {
     setSearch(value);
     if (!value.trim() || !user) { setPeople([]); return; }
-    const q = value.trim().replace(/[,%()]/g, "");
+    const q = value.trim().replace(/^@/, "").replace(/[,%()]/g, "");
     const { data } = await supabase.from("profiles").select("id,username,display_name,avatar_url,bio")
       .neq("id", user.id).or("display_name.ilike.%"+q+"%,username.ilike.%"+q+"%").limit(12);
     setPeople((data || []) as Profile[]);
@@ -135,6 +135,13 @@ export default function Home() {
 
   async function createConversation(kind: "direct" | "group", title: string, members: Profile[]) {
     if (!user) return;
+    if (kind === "direct" && members[0]) {
+      const existing = conversations.find(c => c.kind === "direct" && c.conversation_members?.some(m => m.user_id === members[0].id));
+      if (existing) {
+        setActiveId(existing.id); setMobileChat(true); setShowPeople(false); setSearch(""); setPeople([]);
+        return;
+      }
+    }
     const { data: conversation, error } = await supabase.from("conversations")
       .insert({ kind, title: kind === "group" ? title.trim() : null, created_by: user.id }).select().single();
     if (error || !conversation) { setNotice(error?.message || "Не удалось создать чат"); return; }
@@ -186,7 +193,7 @@ export default function Home() {
       <aside className={"sidebar " + (mobileChat ? "sidebar-hidden" : "")}>
         <div className="side-head"><a className="brand" href="#"><span className="brand-mark"><MessageCircle size={18}/></span>NEXUS</a><button className="icon-btn" title="Создать чат" onClick={()=>setShowPeople(true)}><Plus size={19}/></button></div>
         <div className="side-search"><Search size={16}/><input placeholder="Найти собеседника..." value={search} onFocus={()=>setShowPeople(true)} onChange={e=>{searchPeople(e.target.value);setShowPeople(true);}}/><button className="search-add" onClick={()=>setShowPeople(true)}><Plus size={16}/></button></div>
-        {showPeople && <div className="people-panel"><div className="panel-title"><span>Новый диалог</span><button onClick={()=>{setShowPeople(false);setSearch("");setPeople([]);}}><X size={15}/></button></div><button className="group-create" onClick={()=>setShowGroup(true)}><Users size={16}/> Создать группу</button>{people.map(p=><button className="person-row" key={p.id} onClick={()=>createConversation("direct","",[p])}><span className="avatar">{initials(p.display_name)}</span><span><b>{p.display_name}</b><small>{p.username ? "@"+p.username : "Пользователь NEXUS"}</small></span><ArrowUpRight size={15}/></button>)}{search.trim() && !people.length && <p className="empty-search">Никого не нашли. Попробуй другое имя.</p>}</div>}
+        {showPeople && <div className="people-panel"><div className="panel-title"><span>Найти человека по нику</span><button onClick={()=>{setShowPeople(false);setSearch("");setPeople([]);}}><X size={15}/></button></div><button className="group-create" onClick={()=>setShowGroup(true)}><Users size={16}/> Создать группу</button>{!search.trim() && <p className="empty-search">Введи ник человека, например @alex, чтобы начать личный чат.</p>}{people.map(p=><button className="person-row" key={p.id} onClick={()=>createConversation("direct","",[p])}><span className="avatar">{initials(p.display_name)}</span><span><b>{p.display_name}</b><small>{p.username ? "@"+p.username : "Пользователь NEXUS"}</small></span><span className="person-action">Написать <ArrowUpRight size={15}/></span></button>)}{search.trim() && !people.length && <p className="empty-search">Никого не нашли. Попробуй другое имя.</p>}</div>}
         <div className="section-label">СООБЩЕНИЯ <span>{filteredConversations.length}</span></div>
         <div className="conversation-list">{filteredConversations.map(c=>{const others=c.conversation_members?.flatMap(m=>Array.isArray(m.profiles)?m.profiles:m.profiles?[m.profiles]:[]).filter((p):p is Profile=>!!p && p.id!==user.id) || [];const title=c.kind==="group"?c.title:others[0]?.display_name||"Личный чат";return <button key={c.id} className={"conversation-row "+(activeId===c.id?"selected":"")} onClick={()=>{setActiveId(c.id);setMobileChat(true);}}><span className="avatar">{c.kind==="group"?<Users size={17}/>:initials(title||"?")}</span><span className="conversation-meta"><b>{title}</b><small>{c.kind==="group"?"Групповой чат":others[0]?.username?"@"+others[0].username:"Личная беседа"}</small></span><span className="row-time">{timeLabel(c.updated_at)}</span></button>;})}{!filteredConversations.length && <div className="empty-list"><MessageCircle size={24}/><b>Пока тихо</b><span>Найди человека и начни разговор.</span><button onClick={()=>setShowPeople(true)}>Новый диалог</button></div>}</div>
         <div className="profile-bar"><div className="avatar self">{initials(profile?.display_name || user.email)}</div><div className="profile-meta"><b>{profile?.display_name || user.email}</b><small>В сети</small></div><button className="icon-btn" title="Выйти" onClick={signOut}><LogOut size={17}/></button></div>
