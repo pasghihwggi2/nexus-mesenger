@@ -43,7 +43,7 @@ export default function Home() {
 
   const active = conversations.find(c => c.id === activeId) || null;
   const activePeople = active?.conversation_members?.flatMap(m => Array.isArray(m.profiles) ? m.profiles : m.profiles ? [m.profiles] : []) || [];
-  const activeTitle = active?.kind === "group" ? active.title : (activePeople.find(p => p.id !== user?.id)?.display_name || "Личный чат");
+  const activeTitle = active?.kind === "group" ? (active.title || "Группа") : (activePeople.find(p => p.id !== user?.id)?.display_name || "Личный чат");
   const filteredConversations = useMemo(() => conversations, [conversations]);
 
   const loadProfile = useCallback(async (id: string) => {
