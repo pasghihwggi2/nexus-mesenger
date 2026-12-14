@@ -2,11 +2,12 @@
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowLeft, ArrowUpRight, Check, CheckCheck, ImagePlus, LogOut, MessageCircle,
-  MoreHorizontal, Paperclip, Plus, Search, Send, Settings2, ShieldCheck,
+  ArrowLeft, ArrowUpRight, Check, CheckCheck, LogOut, MessageCircle,
+  MoreHorizontal, Paperclip, Plus, Search, Send, ShieldCheck,
   Smile, Users, X, Zap
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import type { User } from "@supabase/supabase-js";
 
 type Profile = { id: string; username: string | null; display_name: string; avatar_url: string | null; bio?: string };
 type Conversation = { id: string; kind: "direct" | "group"; title: string | null; updated_at: string; conversation_members: { user_id: string; profiles: Profile | null }[] };
@@ -17,7 +18,7 @@ const initials = (name = "?") => name.trim().slice(0, 1).toUpperCase();
 const timeLabel = (value: string) => new Date(value).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
 
 export default function Home() {
-  const [user, setUser] = useState<any>(null);
+  const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [mode, setMode] = useState<"login" | "signup">("signup");
   const [email, setEmail] = useState("");
@@ -43,7 +44,6 @@ export default function Home() {
   const active = conversations.find(c => c.id === activeId) || null;
   const activePeople = active?.conversation_members?.map(m => m.profiles).filter(Boolean) as Profile[] || [];
   const activeTitle = active?.kind === "group" ? active.title : (activePeople.find(p => p.id !== user?.id)?.display_name || "Личный чат");
-  const activeAvatar = activePeople.find(p => p.id !== user?.id)?.avatar_url;
   const filteredConversations = useMemo(() => conversations, [conversations]);
 
   const loadProfile = useCallback(async (id: string) => {
@@ -56,7 +56,7 @@ export default function Home() {
       .select("conversation_id, conversations(id,kind,title,updated_at,conversation_members(user_id,profiles(id,username,display_name,avatar_url)))")
       .eq("user_id", id).order("joined_at", { ascending: false });
     if (error) { setNotice(error.message); return; }
-    const list = (data || []).map((row: any) => row.conversations).filter(Boolean) as Conversation[];
+    const list = (data || []).map(row => row.conversations).filter(Boolean) as Conversation[];
     const unique = Array.from(new Map(list.map(c => [c.id, c])).values());
     setConversations(unique);
     setActiveId(current => current || unique[0]?.id || "");
