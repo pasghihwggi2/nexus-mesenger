@@ -113,7 +113,26 @@ export default function HomePage() {
     return list;
   }, [videos, filter, search, user, following]);
 
-  useEffect(() => {\n    if (!user) { setFollowing([]); return; }\n    supabase.from("video_subscriptions").select("creator_id").eq("subscriber_id", user.id).then(({ data }) => setFollowing((data || []).map((row: {creator_id:string}) => row.creator_id)));\n  }, [user]);\n\n  useEffect(() => {\n    if (selected && user) supabase.rpc("record_video_view", { p_video_id: selected.id }).then(() => loadVideos());\n  }, [selected?.id, user?.id, loadVideos]);\n\n  async function toggleSubscription(creatorId: string) {\n    if (!user) return;\n    const isFollowing = following.includes(creatorId);\n    const result = isFollowing\n      ? await supabase.from("video_subscriptions").delete().eq("subscriber_id", user.id).eq("creator_id", creatorId)\n      : await supabase.from("video_subscriptions").insert({ subscriber_id: user.id, creator_id: creatorId });\n    if (result.error) { setNotice(result.error.message); return; }\n    setFollowing(prev => isFollowing ? prev.filter(id => id !== creatorId) : [...prev, creatorId]);\n  }\n\n  async function submitAuth(e: FormEvent) {
+  useEffect(() => {
+    if (!user) { setFollowing([]); return; }
+    supabase.from("video_subscriptions").select("creator_id").eq("subscriber_id", user.id).then(({ data }) => setFollowing((data || []).map((row: {creator_id:string}) => row.creator_id)));
+  }, [user]);
+
+  useEffect(() => {
+    if (selected && user) supabase.rpc("record_video_view", { p_video_id: selected.id }).then(() => loadVideos());
+  }, [selected?.id, user?.id, loadVideos]);
+
+  async function toggleSubscription(creatorId: string) {
+    if (!user) return;
+    const isFollowing = following.includes(creatorId);
+    const result = isFollowing
+      ? await supabase.from("video_subscriptions").delete().eq("subscriber_id", user.id).eq("creator_id", creatorId)
+      : await supabase.from("video_subscriptions").insert({ subscriber_id: user.id, creator_id: creatorId });
+    if (result.error) { setNotice(result.error.message); return; }
+    setFollowing(prev => isFollowing ? prev.filter(id => id !== creatorId) : [...prev, creatorId]);
+  }
+
+  async function submitAuth(e: FormEvent) {
     e.preventDefault(); setBusy(true); setNotice("");
     const name = username.trim().toLowerCase();
     if (!/^[a-z0-9_]{3,24}$/.test(name)) { setBusy(false); setNotice("Ник: 3–24 символа, латинские буквы, цифры или _."); return; }
