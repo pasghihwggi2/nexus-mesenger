@@ -1,220 +1,205 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import {
-  ArrowLeft, ArrowUpRight, Check, CheckCheck, LogOut, MessageCircle,
-  MoreHorizontal, Paperclip, Plus, Search, Send, ShieldCheck,
-  Smile, Users, X, Zap
+  ArrowLeft, ArrowUpRight, Bell, Check, Clapperboard, Compass, Film, Flame,
+  Heart, Home, LogOut, MessageCircle, MoreHorizontal, Play, Plus, Search,
+  Settings, ShieldCheck, ThumbsUp, Upload, UserRound, Video, X
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import type { User } from "@supabase/supabase-js";
 
 type Profile = { id: string; username: string | null; display_name: string; avatar_url: string | null; bio?: string };
-type Conversation = { id: string; kind: "direct" | "group"; title: string | null; updated_at: string; conversation_members: { user_id: string; profiles: Profile[] | Profile | null }[] };
-type Message = { id: string; conversation_id: string; sender_id: string; body: string; attachment_path: string | null; attachment_name: string | null; created_at: string };
+type VideoRow = { id: string; author_id: string; title: string; description: string; storage_path: string; created_at: string };
+type CommentRow = { id: string; video_id: string; author_id: string; body: string; created_at: string };
+type VideoItem = VideoRow & { author: Profile | null; likes: string[] };
+type CommentItem = CommentRow & { author: Profile | null };
 
 const supabase = createClient();
 const initials = (name = "?") => name.trim().slice(0, 1).toUpperCase();
-const timeLabel = (value: string) => new Date(value).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+const publicUrl = (path: string) => supabase.storage.from("twetty-videos").getPublicUrl(path).data.publicUrl;
+const timeAgo = (value: string) => {
+  const seconds = Math.max(0, Math.floor((Date.now() - new Date(value).getTime()) / 1000));
+  if (seconds < 60) return "только что";
+  if (seconds < 3600) return Math.floor(seconds / 60) + " мин. назад";
+  if (seconds < 86400) return Math.floor(seconds / 3600) + " ч. назад";
+  if (seconds < 604800) return Math.floor(seconds / 86400) + " дн. назад";
+  return new Date(value).toLocaleDateString("ru-RU");
+};
 
-export default function Home() {
+export default function HomePage() {
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
-  const [mode, setMode] = useState<"login" | "signup">("signup");
+  const [mode, setMode] = useState<"signup" | "login">("signup");
   const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
+  const [password, setPassword] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
-  const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [activeId, setActiveId] = useState("");
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [draft, setDraft] = useState("");
+  const [videos, setVideos] = useState<VideoItem[]>([]);
+  const [filter, setFilter] = useState<"all" | "mine" | "popular">("all");
   const [search, setSearch] = useState("");
-  const [people, setPeople] = useState<Profile[]>([]);
-  const [showPeople, setShowPeople] = useState(false);
-  const [showGroup, setShowGroup] = useState(false);
-  const [groupName, setGroupName] = useState("");
-  const [groupUsers, setGroupUsers] = useState<Profile[]>([]);
-  const [sending, setSending] = useState(false);
-  const [mobileChat, setMobileChat] = useState(false);
-  const fileRef = useRef<HTMLInputElement>(null);
-  const bottomRef = useRef<HTMLDivElement>(null);
-
-  const active = conversations.find(c => c.id === activeId) || null;
-  const activePeople = active?.conversation_members?.flatMap(m => Array.isArray(m.profiles) ? m.profiles : m.profiles ? [m.profiles] : []) || [];
-  const activeTitle = active?.kind === "group" ? (active.title || "Группа") : (activePeople.find(p => p.id !== user?.id)?.display_name || "Личный чат");
-  const filteredConversations = useMemo(() => conversations, [conversations]);
+  const [selected, setSelected] = useState<VideoItem | null>(null);
+  const [showUpload, setShowUpload] = useState(false);
+  const [uploadTitle, setUploadTitle] = useState("");
+  const [uploadDescription, setUploadDescription] = useState("");
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [comments, setComments] = useState<CommentItem[]>([]);
+  const [commentDraft, setCommentDraft] = useState("");
+  const [commentBusy, setCommentBusy] = useState(false);
+  const [mobileNav, setMobileNav] = useState(false);
 
   const loadProfile = useCallback(async (id: string) => {
-    const { data } = await supabase.from("profiles").select("*").eq("id", id).maybeSingle();
-    if (data) setProfile(data as Profile);
+    const { data } = await supabase.from("profiles").select("id,username,display_name,avatar_url,bio").eq("id", id).maybeSingle();
+    setProfile((data as Profile | null) || null);
   }, []);
 
-  const loadConversations = useCallback(async (id: string) => {
-    const { data, error } = await supabase.from("conversation_members")
-      .select("conversation_id, conversations(id,kind,title,updated_at,conversation_members(user_id,profiles(id,username,display_name,avatar_url)))")
-      .eq("user_id", id).order("joined_at", { ascending: false });
+  const loadVideos = useCallback(async () => {
+    const { data, error } = await supabase.from("videos").select("*").order("created_at", { ascending: false }).limit(100);
     if (error) { setNotice(error.message); return; }
-    const list = (data || []).flatMap(row => { const related = row.conversations; return Array.isArray(related) ? related.flat(2) : related ? [related] : []; }) as unknown as Conversation[];
-    const unique = Array.from(new Map(list.map(c => [c.id, c])).values());
-    setConversations(unique);
-    setActiveId(current => current || unique[0]?.id || "");
+    const rows = (data || []) as VideoRow[];
+    const ids = [...new Set(rows.map(v => v.author_id))];
+    const videoIds = rows.map(v => v.id);
+    const [{ data: profiles }, { data: likes }] = await Promise.all([
+      ids.length ? supabase.from("profiles").select("id,username,display_name,avatar_url,bio").in("id", ids) : Promise.resolve({ data: [] as Profile[] }),
+      videoIds.length ? supabase.from("video_likes").select("video_id,user_id").in("video_id", videoIds) : Promise.resolve({ data: [] as {video_id:string;user_id:string}[] })
+    ]);
+    const profileMap = new Map(((profiles || []) as Profile[]).map(p => [p.id, p]));
+    const likeMap = new Map<string, string[]>();
+    (likes || []).forEach((like: {video_id:string;user_id:string}) => likeMap.set(like.video_id, [...(likeMap.get(like.video_id) || []), like.user_id]));
+    setVideos(rows.map(v => ({ ...v, author: profileMap.get(v.author_id) || null, likes: likeMap.get(v.id) || [] })));
   }, []);
 
   useEffect(() => {
     let alive = true;
     supabase.auth.getUser().then(({ data }) => {
       if (!alive) return;
-      if (data.user) {
-        setUser(data.user);
-        loadProfile(data.user.id);
-        loadConversations(data.user.id);
-      }
+      if (data.user) { setUser(data.user); loadProfile(data.user.id); }
     });
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
       if (!alive) return;
       const next = session?.user || null;
       setUser(next);
-      if (next) {
-        loadProfile(next.id);
-        loadConversations(next.id);
-      } else {
-        setProfile(null); setConversations([]); setMessages([]); setActiveId("");
-      }
+      if (next) loadProfile(next.id);
+      else { setProfile(null); setSelected(null); }
     });
+    loadVideos();
     return () => { alive = false; subscription.unsubscribe(); };
-  }, [loadConversations, loadProfile]);
+  }, [loadProfile, loadVideos]);
 
   useEffect(() => {
-    if (!activeId || !user) { setMessages([]); return; }
+    if (!selected) { setComments([]); return; }
     let alive = true;
-    const load = async () => {
-      const { data, error } = await supabase.from("messages").select("*")
-        .eq("conversation_id", activeId).order("created_at", { ascending: true }).limit(300);
-      if (alive && !error) setMessages((data || []) as Message[]);
-      if (error) setNotice(error.message);
-    };
-    load();
-    const channel = supabase.channel("messages:" + activeId)
-      .on("postgres_changes", { event: "*", schema: "public", table: "messages", filter: "conversation_id=eq." + activeId }, payload => {
-        if (payload.eventType === "INSERT") setMessages(prev => prev.some(m => m.id === (payload.new as Message).id) ? prev : [...prev, payload.new as Message]);
-        if (payload.eventType === "UPDATE") setMessages(prev => prev.map(m => m.id === (payload.new as Message).id ? payload.new as Message : m));
-      }).subscribe();
-    return () => { alive = false; supabase.removeChannel(channel); };
-  }, [activeId, user]);
+    (async () => {
+      const { data } = await supabase.from("video_comments").select("*").eq("video_id", selected.id).order("created_at", { ascending: false }).limit(100);
+      const rows = (data || []) as CommentRow[];
+      const ids = [...new Set(rows.map(c => c.author_id))];
+      const { data: people } = ids.length ? await supabase.from("profiles").select("id,username,display_name,avatar_url").in("id", ids) : { data: [] as Profile[] };
+      const map = new Map(((people || []) as Profile[]).map(p => [p.id, p]));
+      if (alive) setComments(rows.map(c => ({ ...c, author: map.get(c.author_id) || null })));
+    })();
+    return () => { alive = false; };
+  }, [selected]);
 
-  useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages]);
+  const shownVideos = useMemo(() => {
+    let list = [...videos];
+    if (filter === "mine") list = list.filter(v => v.author_id === user?.id);
+    if (filter === "popular") list.sort((a, b) => b.likes.length - a.likes.length);
+    const q = search.trim().toLowerCase();
+    if (q) list = list.filter(v => v.title.toLowerCase().includes(q) || v.description.toLowerCase().includes(q) || (v.author?.display_name || "").toLowerCase().includes(q) || (v.author?.username || "").toLowerCase().includes(q));
+    return list;
+  }, [videos, filter, search, user]);
 
   async function submitAuth(e: FormEvent) {
     e.preventDefault(); setBusy(true); setNotice("");
-    const normalizedUsername = username.trim().toLowerCase();
-    if (!/^[a-z0-9_]{3,24}$/.test(normalizedUsername)) {
-      setBusy(false);
-      setNotice("Ник должен содержать 3–24 символа: латинские буквы, цифры или _.");
-      return;
-    }
-    const authEmail = normalizedUsername + "@nexus.invalid";
+    const name = username.trim().toLowerCase();
+    if (!/^[a-z0-9_]{3,24}$/.test(name)) { setBusy(false); setNotice("Ник: 3–24 символа, латинские буквы, цифры или _."); return; }
+    const email = name + "@nexus.invalid";
     const result = mode === "signup"
-      ? await supabase.auth.signUp({ email: authEmail, password, options: { data: { username: normalizedUsername, display_name: displayName.trim() || normalizedUsername } } })
-      : await supabase.auth.signInWithPassword({ email: authEmail, password });
+      ? await supabase.auth.signUp({ email, password, options: { data: { username: name, display_name: displayName.trim() || name } } })
+      : await supabase.auth.signInWithPassword({ email, password });
     setBusy(false);
     if (result.error) setNotice(result.error.message);
-    else if (mode === "signup" && !result.data.session) setNotice("Регистрация создана, но подтверждение email всё ещё включено в Supabase. Его нужно отключить в настройках Auth.");
-    else setNotice("");
+    else if (mode === "signup" && !result.data.session) setNotice("Подтверждение регистрации включено в Supabase. Его нужно отключить в настройках Auth.");
   }
 
-  async function searchPeople(value: string) {
-    setSearch(value);
-    if (!value.trim() || !user) { setPeople([]); return; }
-    const q = value.trim().replace(/^@/, "").replace(/[,%()]/g, "");
-    const { data } = await supabase.from("profiles").select("id,username,display_name,avatar_url,bio")
-      .neq("id", user.id).or("display_name.ilike.%"+q+"%,username.ilike.%"+q+"%").limit(12);
-    setPeople((data || []) as Profile[]);
-  }
-
-  async function createConversation(kind: "direct" | "group", title: string, members: Profile[]) {
-    if (!user) return;
-    if (kind === "direct" && members[0]) {
-      const existing = conversations.find(c => c.kind === "direct" && c.conversation_members?.some(m => m.user_id === members[0].id));
-      if (existing) {
-        setActiveId(existing.id); setMobileChat(true); setShowPeople(false); setSearch(""); setPeople([]);
-        return;
-      }
+  async function uploadVideo(e: FormEvent) {
+    e.preventDefault();
+    if (!user || !uploadFile || !uploadTitle.trim()) return;
+    if (!uploadFile.type.startsWith("video/")) { setNotice("Выбери видеофайл."); return; }
+    if (uploadFile.size > 100 * 1024 * 1024) { setNotice("Максимальный размер видео — 100 МБ."); return; }
+    setUploading(true); setNotice("");
+    const safeName = uploadFile.name.replace(/[^\w.\-]/g, "_");
+    const path = user.id + "/" + crypto.randomUUID() + "-" + safeName;
+    const { error: storageError } = await supabase.storage.from("twetty-videos").upload(path, uploadFile, { contentType: uploadFile.type, upsert: false });
+    if (storageError) { setUploading(false); setNotice(storageError.message); return; }
+    const { error: rowError } = await supabase.from("videos").insert({ author_id: user.id, title: uploadTitle.trim(), description: uploadDescription.trim(), storage_path: path });
+    if (rowError) {
+      await supabase.storage.from("twetty-videos").remove([path]);
+      setUploading(false); setNotice(rowError.message); return;
     }
-    const { data: conversation, error } = await supabase.from("conversations")
-      .insert({ kind, title: kind === "group" ? title.trim() : null, created_by: user.id }).select().single();
-    if (error || !conversation) { setNotice(error?.message || "Не удалось создать чат"); return; }
-    const { error: ownerError } = await supabase.from("conversation_members").insert({ conversation_id: conversation.id, user_id: user.id, role: "owner" });
-    if (ownerError) { setNotice(ownerError.message); return; }
-    if (members.length) {
-      const { error: memberError } = await supabase.from("conversation_members").insert(members.map(p => ({ conversation_id: conversation.id, user_id: p.id, role: "member" })));
-      if (memberError) { setNotice(memberError.message); return; }
-    }
-    setShowPeople(false); setShowGroup(false); setSearch(""); setPeople([]); setGroupUsers([]); setGroupName("");
-    await loadConversations(user.id);
-    setActiveId(conversation.id); setMobileChat(true);
+    setUploading(false); setShowUpload(false); setUploadTitle(""); setUploadDescription(""); setUploadFile(null); setFilter("all");
+    await loadVideos();
   }
 
-  async function sendMessage(e?: FormEvent) {
-    e?.preventDefault();
-    if (!draft.trim() || !activeId || !user || sending) return;
-    const body = draft.trim(); setDraft(""); setSending(true);
-    const { error } = await supabase.from("messages").insert({ conversation_id: activeId, sender_id: user.id, body });
-    setSending(false);
-    if (error) { setDraft(body); setNotice(error.message); }
+  async function toggleLike(video: VideoItem) {
+    if (!user) { setNotice("Войди в аккаунт, чтобы поставить лайк."); return; }
+    const liked = video.likes.includes(user.id);
+    const result = liked
+      ? await supabase.from("video_likes").delete().eq("video_id", video.id).eq("user_id", user.id)
+      : await supabase.from("video_likes").insert({ video_id: video.id, user_id: user.id });
+    if (result.error) { setNotice(result.error.message); return; }
+    const nextLikes = liked ? video.likes.filter(id => id !== user.id) : [...video.likes, user.id];
+    setVideos(prev => prev.map(v => v.id === video.id ? { ...v, likes: nextLikes } : v));
+    setSelected(prev => prev?.id === video.id ? { ...prev, likes: nextLikes } : prev);
   }
 
-  async function uploadFile(file?: File) {
-    if (!file || !activeId || !user) return;
-    if (file.size > 20 * 1024 * 1024) { setNotice("Файл больше 20 МБ"); return; }
-    const safeName = file.name.replace(/[^\w.\-]/g, "_");
-    const path = activeId + "/" + user.id + "/" + crypto.randomUUID() + "-" + safeName;
-    const { error: uploadError } = await supabase.storage.from("chat-files").upload(path, file);
-    if (uploadError) { setNotice(uploadError.message); return; }
-    const { error } = await supabase.from("messages").insert({ conversation_id: activeId, sender_id: user.id, body: "", attachment_path: path, attachment_name: file.name });
-    if (error) setNotice(error.message);
+  async function postComment(e: FormEvent) {
+    e.preventDefault();
+    if (!user || !selected || !commentDraft.trim() || commentBusy) return;
+    setCommentBusy(true);
+    const { data, error } = await supabase.from("video_comments").insert({ video_id: selected.id, author_id: user.id, body: commentDraft.trim() }).select("*").single();
+    setCommentBusy(false);
+    if (error) { setNotice(error.message); return; }
+    const { data: author } = await supabase.from("profiles").select("id,username,display_name,avatar_url").eq("id", user.id).maybeSingle();
+    setComments(prev => [{ ...(data as CommentRow), author: (author as Profile) || profile }, ...prev]);
+    setCommentDraft("");
   }
 
-  async function signOut() { await supabase.auth.signOut(); }
+  async function deleteVideo(video: VideoItem) {
+    if (!user || video.author_id !== user.id || !confirm("Удалить это видео?")) return;
+    const { error } = await supabase.from("videos").delete().eq("id", video.id);
+    if (error) { setNotice(error.message); return; }
+    await supabase.storage.from("twetty-videos").remove([video.storage_path]);
+    setVideos(prev => prev.filter(v => v.id !== video.id));
+    if (selected?.id === video.id) setSelected(null);
+  }
+
+  async function signOut() { await supabase.auth.signOut(); setSelected(null); }
 
   if (!user) return (
-    <main className="shell">
-      <nav className="topbar"><a className="brand" href="#"><span className="brand-mark"><MessageCircle size={19}/></span>NEXUS</a><span className="top-note"><span className="pulse"/> PRIVATE MESSAGING</span><a className="github-link" href="https://github.com/pasghihwggi2/nexus-mesenger" target="_blank" rel="noreferrer">GitHub <ArrowUpRight size={15}/></a></nav>
-      <section className="hero">
-        <div className="hero-copy"><div className="eyebrow"><span/> A BETTER WAY TO CONNECT</div><h1>Your people.<br/><em>Your space.</em></h1><p className="lead">Место, где разговоры становятся ближе. Быстрые личные сообщения, групповые чаты и никакого лишнего шума.</p><div className="feature-list"><div><span className="feature-icon"><Zap size={17}/></span><span><b>Мгновенно</b><small>Сообщения в реальном времени</small></span></div><div><span className="feature-icon"><ShieldCheck size={17}/></span><span><b>Приватно</b><small>Доступ к чатам только у участников</small></span></div><div><span className="feature-icon"><Users size={17}/></span><span><b>Вместе</b><small>Личные и групповые беседы</small></span></div></div></div>
-        <div className="auth-wrap"><div className="auth-glow"/><div className="auth-card"><div className="card-kicker">WELCOME TO NEXUS</div><h2>{mode === "signup" ? "Создай свой аккаунт" : "С возвращением"}</h2><p className="muted">Твоё общение начинается здесь.</p><div className="tabs"><button className={mode === "signup" ? "active" : ""} onClick={() => {setMode("signup");setNotice("");}}>Регистрация</button><button className={mode === "login" ? "active" : ""} onClick={() => {setMode("login");setNotice("");}}>Войти</button></div><form onSubmit={submitAuth}>{mode === "signup" && <><label>Как тебя называть</label><input value={displayName} onChange={e=>setDisplayName(e.target.value)} placeholder="Твоё имя" maxLength={40}/></>}<label>Ник</label><input type="text" placeholder="например, alex_123" value={username} onChange={e=>setUsername(e.target.value)} minLength={3} maxLength={24} autoComplete="username" required/><label>Пароль</label><input type="password" placeholder="Минимум 8 символов" value={password} onChange={e=>setPassword(e.target.value)} minLength={8} required/><button className="submit" disabled={busy}>{busy ? "Подожди..." : mode === "signup" ? "Создать аккаунт" : "Войти"} <ArrowUpRight size={17}/></button></form>{notice && <p className="notice">{notice}</p>}<div className="secure"><ShieldCheck size={13}/> Защищённое соединение</div></div></div>
-      </section><footer><span>© 2026 NEXUS</span><span>MADE FOR REAL CONNECTIONS</span><span>BUILT WITH CARE <span className="heart">✳</span></span></footer>
+    <main className="auth-page">
+      <div className="auth-top"><a className="tw-brand" href="#"><span className="tw-logo"><Play size={18} fill="currentColor"/></span>Twetty</a><span className="auth-top-note">VIDEO COMMUNITY</span></div>
+      <section className="auth-layout">
+        <div className="auth-intro"><div className="auth-eyebrow"><span/> ТВОЯ ВИДЕОПЛАТФОРМА</div><h1>Смотри.<br/><em>Создавай.</em><br/>Делись.</h1><p>Открывай новые видео, загружай собственные ролики и находи авторов, на которых хочется подписаться.</p><div className="auth-points"><span><Play size={15}/> Видео без границ</span><span><Upload size={15}/> Твои публикации</span><span><Heart size={15}/> Реакции и комментарии</span></div></div>
+        <div className="auth-card"><div className="auth-card-top"><span className="auth-pill">TWETTY ACCOUNT</span><span className="auth-lock"><ShieldCheck size={16}/></span></div><h2>{mode === "signup" ? "Создай аккаунт" : "С возвращением"}</h2><p>Войди, чтобы смотреть и публиковать видео.</p><div className="auth-tabs"><button className={mode === "signup" ? "active" : ""} onClick={() => {setMode("signup");setNotice("");}}>Регистрация</button><button className={mode === "login" ? "active" : ""} onClick={() => {setMode("login");setNotice("");}}>Войти</button></div><form onSubmit={submitAuth}>{mode === "signup" && <><label>Имя</label><input value={displayName} onChange={e=>setDisplayName(e.target.value)} placeholder="Как тебя называть" maxLength={40}/></>}<label>Ник</label><input value={username} onChange={e=>setUsername(e.target.value)} placeholder="например, alex_123" autoComplete="username" required minLength={3} maxLength={24}/><label>Пароль</label><input type="password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="Минимум 8 символов" autoComplete={mode === "signup" ? "new-password" : "current-password"} minLength={8} required/><button className="primary-btn auth-submit" disabled={busy}>{busy ? "Подожди..." : mode === "signup" ? "Создать аккаунт" : "Войти"} <ArrowUpRight size={17}/></button></form>{notice && <div className="auth-notice">{notice}</div>}<div className="auth-foot"><ShieldCheck size={14}/> Твой аккаунт защищён</div></div>
+      </section><footer className="auth-footer"><span>© 2026 TWETTY</span><span>WATCH WHAT YOU LOVE.</span><span>MADE FOR CREATORS <span className="footer-dot">●</span></span></footer>
     </main>
   );
 
   return (
-    <main className="messenger">
-      <aside className={"sidebar " + (mobileChat ? "sidebar-hidden" : "")}>
-        <div className="side-head"><a className="brand" href="#"><span className="brand-mark"><MessageCircle size={18}/></span>NEXUS</a><button className="icon-btn" title="Создать чат" onClick={()=>setShowPeople(true)}><Plus size={19}/></button></div>
-        <div className="side-search"><Search size={16}/><input placeholder="Найти собеседника..." value={search} onFocus={()=>setShowPeople(true)} onChange={e=>{searchPeople(e.target.value);setShowPeople(true);}}/><button className="search-add" onClick={()=>setShowPeople(true)}><Plus size={16}/></button></div>
-        {showPeople && <div className="people-panel"><div className="panel-title"><span>Найти человека по нику</span><button onClick={()=>{setShowPeople(false);setSearch("");setPeople([]);}}><X size={15}/></button></div><button className="group-create" onClick={()=>setShowGroup(true)}><Users size={16}/> Создать группу</button>{!search.trim() && <p className="empty-search">Введи ник человека, например @alex, чтобы начать личный чат.</p>}{people.map(p=><button className="person-row" key={p.id} onClick={()=>createConversation("direct","",[p])}><span className="avatar">{initials(p.display_name)}</span><span><b>{p.display_name}</b><small>{p.username ? "@"+p.username : "Пользователь NEXUS"}</small></span><span className="person-action">Написать <ArrowUpRight size={15}/></span></button>)}{search.trim() && !people.length && <p className="empty-search">Никого не нашли. Попробуй другое имя.</p>}</div>}
-        <div className="section-label">СООБЩЕНИЯ <span>{filteredConversations.length}</span></div>
-        <div className="conversation-list">{filteredConversations.map(c=>{const others=c.conversation_members?.flatMap(m=>Array.isArray(m.profiles)?m.profiles:m.profiles?[m.profiles]:[]).filter((p):p is Profile=>!!p && p.id!==user.id) || [];const title=c.kind==="group"?c.title:others[0]?.display_name||"Личный чат";return <button key={c.id} className={"conversation-row "+(activeId===c.id?"selected":"")} onClick={()=>{setActiveId(c.id);setMobileChat(true);}}><span className="avatar">{c.kind==="group"?<Users size={17}/>:initials(title||"?")}</span><span className="conversation-meta"><b>{title}</b><small>{c.kind==="group"?"Групповой чат":others[0]?.username?"@"+others[0].username:"Личная беседа"}</small></span><span className="row-time">{timeLabel(c.updated_at)}</span></button>;})}{!filteredConversations.length && <div className="empty-list"><MessageCircle size={24}/><b>Пока тихо</b><span>Найди человека и начни разговор.</span><button onClick={()=>setShowPeople(true)}>Новый диалог</button></div>}</div>
-        <div className="profile-bar"><div className="avatar self">{initials(profile?.display_name || user.email)}</div><div className="profile-meta"><b>{profile?.display_name || user.email}</b><small>В сети</small></div><button className="icon-btn" title="Выйти" onClick={signOut}><LogOut size={17}/></button></div>
-      </aside>
-
-      <section className={"chat-area "+(!mobileChat?"chat-empty-mobile":"")}>
-        {active ? <><header className="chat-header"><button className="back-btn" onClick={()=>setMobileChat(false)}><ArrowLeft size={19}/></button><span className="avatar">{active.kind==="group"?<Users size={17}/>:initials(activeTitle)}</span><div className="chat-heading"><b>{activeTitle}</b><small>{active.kind==="group"?activePeople.length+" участника": "Личная переписка"}</small></div><div className="header-actions"><span className="secure-chip"><span className="pulse"/> PRIVATE</span><button className="icon-btn"><MoreHorizontal size={19}/></button></div></header>
-          <div className="messages-area">{messages.length===0?<div className="chat-welcome"><div className="welcome-icon"><MessageCircle size={27}/></div><h2>Начните разговор</h2><p>Первое сообщение — за тобой.</p></div>:messages.map(m=><div key={m.id} className={"message-line "+(m.sender_id===user.id?"mine":"")}><div className="message-bubble">{m.body && <p>{m.body}</p>}{m.attachment_path && <Attachment path={m.attachment_path} name={m.attachment_name || "Файл"}/>}<div className="message-time">{timeLabel(m.created_at)} {m.sender_id===user.id && <CheckCheck size={13}/>}</div></div></div>)}<div ref={bottomRef}/></div>
-          <form className="composer" onSubmit={sendMessage}><button type="button" className="icon-btn attach-btn" title="Прикрепить файл" onClick={()=>fileRef.current?.click()}><Paperclip size={19}/></button><input ref={fileRef} type="file" hidden accept="image/*,.pdf,.txt" onChange={e=>{uploadFile(e.target.files?.[0]);e.currentTarget.value="";}}/><input value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Напиши сообщение..." maxLength={10000}/><button type="button" className="icon-btn emoji-btn" title="Вставить смайлик" onClick={()=>setDraft(v=>v+" 🙂")}><Smile size={19}/></button><button className="send-btn" disabled={!draft.trim()||sending}><Send size={17}/></button></form>
-        </>:<div className="no-chat"><div className="welcome-icon"><MessageCircle size={29}/></div><h2>Твоё пространство общения</h2><p>Выбери диалог слева или найди нового собеседника.</p><button className="submit compact" onClick={()=>setShowPeople(true)}><Plus size={16}/> Новый диалог</button></div>}
-      </section>
-      {showGroup && <div className="modal-backdrop" onClick={()=>setShowGroup(false)}><div className="modal-card" onClick={e=>e.stopPropagation()}><div className="modal-head"><h3>Новая группа</h3><button onClick={()=>setShowGroup(false)}><X size={18}/></button></div><label>Название группы</label><input value={groupName} onChange={e=>setGroupName(e.target.value)} placeholder="Например, Друзья" maxLength={80}/><label>Добавить участников</label><div className="group-picker">{people.map(p=><button key={p.id} className={groupUsers.some(x=>x.id===p.id)?"picked":""} onClick={()=>setGroupUsers(prev=>prev.some(x=>x.id===p.id)?prev.filter(x=>x.id!==p.id):[...prev,p])}><span className="avatar">{initials(p.display_name)}</span>{p.display_name}<Check size={15}/></button>)}</div><p className="hint">Для поиска людей введи имя в строке поиска слева.</p><button className="submit" disabled={!groupName.trim()||!groupUsers.length} onClick={()=>createConversation("group",groupName,groupUsers)}>Создать группу <ArrowUpRight size={16}/></button></div></div>}
+    <main className="tw-app">
+      <header className="app-header"><button className="mobile-menu" onClick={()=>setMobileNav(v=>!v)}><MoreHorizontal size={22}/></button><a className="tw-brand" href="#" onClick={e=>{e.preventDefault();setSelected(null);setFilter("all");}}><span className="tw-logo"><Play size={17} fill="currentColor"/></span>Twetty</a><div className="global-search"><Search size={17}/><input value={search} onChange={e=>{setSearch(e.target.value);setSelected(null);}} placeholder="Найти видео или автора..."/><kbd>⌘ K</kbd></div><div className="header-right"><button className="upload-top" onClick={()=>setShowUpload(true)}><Plus size={17}/> <span>Загрузить</span></button><button className="header-icon" title="Уведомления"><Bell size={19}/></button><button className="user-avatar" title={profile?.display_name || "Профиль"}>{initials(profile?.display_name || username)}</button></div></header>
+      <div className="app-body">
+        <aside className={"app-sidebar "+(mobileNav?"mobile-open":"")}><div className="side-group"><div className="side-caption">МЕНЮ</div><button className={!selected && filter==="all"?"side-link active":"side-link"} onClick={()=>{setSelected(null);setFilter("all");setMobileNav(false);}}><Home size={18}/> Главная</button><button className={!selected && filter==="popular"?"side-link active":"side-link"} onClick={()=>{setSelected(null);setFilter("popular");setMobileNav(false);}}><Flame size={18}/> Популярное</button><button className={!selected && filter==="mine"?"side-link active":"side-link"} onClick={()=>{setSelected(null);setFilter("mine");setMobileNav(false);}}><UserRound size={18}/> Мои видео</button></div><div className="side-divider"/><div className="side-group"><div className="side-caption">ТВОЙ TWETTY</div><button className="side-link" onClick={()=>setShowUpload(true)}><Upload size={18}/> Загрузить видео</button><button className="side-link" onClick={()=>setNotice("Подписки добавим в следующем обновлении.")}><Compass size={18}/> Авторы <span className="soon-tag">СКОРО</span></button></div><div className="sidebar-bottom"><div className="creator-card"><div className="creator-icon"><Video size={18}/></div><b>Есть что показать?</b><p>Поделись своим первым видео с сообществом.</p><button onClick={()=>setShowUpload(true)}>Загрузить <ArrowUpRight size={14}/></button></div><div className="sidebar-user"><span className="user-avatar small">{initials(profile?.display_name || username)}</span><div><b>{profile?.display_name || "Пользователь"}</b><small>@{profile?.username || "twetty"}</small></div><button onClick={signOut} title="Выйти"><LogOut size={17}/></button></div></div></aside>
+        <section className="content-area">
+          {selected ? <div className="watch-page"><button className="back-home" onClick={()=>setSelected(null)}><ArrowLeft size={16}/> Назад к видео</button><div className="watch-layout"><div className="watch-main"><div className="player-wrap"><video key={selected.id} src={publicUrl(selected.storage_path)} controls playsInline autoPlay className="main-player">Твой браузер не поддерживает видео.</video></div><h1 className="watch-title">{selected.title}</h1><div className="watch-meta-row"><div className="author-line"><span className="user-avatar">{initials(selected.author?.display_name || "T")}</span><div><b>{selected.author?.display_name || "Автор"}</b><small>@{selected.author?.username || "twetty"} · {timeAgo(selected.created_at)}</small></div></div><div className="watch-actions"><button className={selected.likes.includes(user.id)?"liked":""} onClick={()=>toggleLike(selected)}><ThumbsUp size={17}/> {selected.likes.length}</button>{selected.author_id===user.id && <button className="delete-action" onClick={()=>deleteVideo(selected)}><X size={17}/> Удалить</button>}</div></div>{selected.description && <div className="video-description">{selected.description}</div>}<div className="comments-section"><h3>Комментарии <span>{comments.length}</span></h3>{user && <form className="comment-form" onSubmit={postComment}><span className="user-avatar small">{initials(profile?.display_name || "T")}</span><input value={commentDraft} onChange={e=>setCommentDraft(e.target.value)} placeholder="Оставь комментарий..." maxLength={2000}/><button disabled={!commentDraft.trim()||commentBusy}><ArrowUpRight size={17}/></button></form>}{comments.map(c=><div className="comment-row" key={c.id}><span className="user-avatar small">{initials(c.author?.display_name || "?")}</span><div><b>{c.author?.display_name || "Пользователь"} <small>@{c.author?.username || "user"} · {timeAgo(c.created_at)}</small></b><p>{c.body}</p></div></div>)}{!comments.length && <div className="no-comments">Пока нет комментариев. Будь первым!</div>}</div></div><aside className="watch-side"><div className="side-caption">ЕЩЁ ВИДЕО</div>{videos.filter(v=>v.id!==selected.id).slice(0,7).map(v=><button className="related-video" key={v.id} onClick={()=>{setSelected(v);window.scrollTo({top:0,behavior:"smooth"});}}><span className="related-thumb"><Play size={18} fill="currentColor"/></span><span><b>{v.title}</b><small>{v.author?.display_name || "Автор"} · {v.likes.length} лайков</small></span></button>)}</aside></div></div> :
+          <><div className="welcome-banner"><div className="banner-copy"><span className="banner-kicker"><Clapperboard size={14}/> TWETTY COMMUNITY</span><h1>Твоя лента.<br/><em>Твои открытия.</em></h1><p>Смотри интересное. Публикуй своё. Находи вдохновение.</p><button onClick={()=>setShowUpload(true)}>Опубликовать видео <ArrowUpRight size={16}/></button></div><div className="banner-art"><div className="art-orbit orbit-one"/><div className="art-orbit orbit-two"/><div className="art-play"><Play size={46} fill="currentColor"/></div><span className="art-spark spark-one">✦</span><span className="art-spark spark-two">✳</span></div></div><div className="feed-heading"><div><span className="feed-kicker">СМОТРИ И ОТКРЫВАЙ</span><h2>{filter==="mine"?"Мои видео":filter==="popular"?"Популярное":"Свежие видео"}</h2></div><div className="feed-filters"><button className={filter==="all"?"active":""} onClick={()=>setFilter("all")}>Все</button><button className={filter==="popular"?"active":""} onClick={()=>setFilter("popular")}>Популярное</button><button className={filter==="mine"?"active":""} onClick={()=>setFilter("mine")}>Мои</button></div></div>{shownVideos.length ? <div className="video-grid">{shownVideos.map(v=><article className="video-card" key={v.id}><button className="video-thumb" onClick={()=>{setSelected(v);setComments([]);window.scrollTo({top:0,behavior:"smooth"});}}><video src={publicUrl(v.storage_path)+"#t=0.1"} preload="metadata" muted playsInline/><span className="thumb-play"><Play size={19} fill="currentColor"/></span><span className="thumb-duration">▶ СМОТРЕТЬ</span></button><div className="video-card-info"><span className="user-avatar small">{initials(v.author?.display_name || "T")}</span><div className="video-card-text"><button className="video-card-title" onClick={()=>setSelected(v)}>{v.title}</button><span>{v.author?.display_name || "Автор"} · @{v.author?.username || "twetty"}</span><small>{v.likes.length} лайков · {timeAgo(v.created_at)}</small></div><button className="card-more" onClick={()=>v.author_id===user.id?deleteVideo(v):setNotice("Видео опубликовано в Twetty.")}><MoreHorizontal size={18}/></button></div></article>)}</div> : <div className="empty-feed"><div className="empty-visual"><Film size={34}/></div><h3>{search?"Ничего не найдено":filter==="mine"?"Ты ещё не загрузил видео":"Здесь пока тихо"}</h3><p>{search?"Попробуй изменить запрос.":"Стань первым автором Twetty — загрузи своё первое видео!"}</p>{!search && <button className="primary-btn" onClick={()=>setShowUpload(true)}><Upload size={16}/> Загрузить видео</button>}</div>}</>}
+        </section>
+      </div>
+      {showUpload && <div className="modal-backdrop" onClick={()=>!uploading&&setShowUpload(false)}><div className="upload-modal" onClick={e=>e.stopPropagation()}><div className="modal-heading"><div><span className="feed-kicker">НОВАЯ ПУБЛИКАЦИЯ</span><h2>Загрузи видео</h2></div><button onClick={()=>setShowUpload(false)} disabled={uploading}><X size={20}/></button></div><form onSubmit={uploadVideo}><label className="file-drop"><input type="file" accept="video/mp4,video/webm,video/quicktime,video/x-m4v" onChange={e=>setUploadFile(e.target.files?.[0] || null)} hidden/><span className="drop-icon"><Upload size={23}/></span><b>{uploadFile ? uploadFile.name : "Выбери видеофайл"}</b><small>{uploadFile ? (uploadFile.size/1024/1024).toFixed(1)+" МБ" : "MP4, WebM или MOV · до 100 МБ"}</small><span className="choose-file">Выбрать файл</span></label><label>Название видео</label><input className="modal-input" value={uploadTitle} onChange={e=>setUploadTitle(e.target.value)} placeholder="О чём твоё видео?" maxLength={120} required/><label>Описание <span>необязательно</span></label><textarea className="modal-input" value={uploadDescription} onChange={e=>setUploadDescription(e.target.value)} placeholder="Расскажи немного о видео..." maxLength={5000} rows={4}/><button className="primary-btn publish-btn" disabled={uploading||!uploadFile||!uploadTitle.trim()}>{uploading?"Загружаю видео...":"Опубликовать"} <ArrowUpRight size={17}/></button><p className="upload-hint"><ShieldCheck size={13}/> Загружая видео, ты подтверждаешь, что имеешь право его публиковать.</p></form></div></div>}
       {notice && <button className="toast" onClick={()=>setNotice("")}>{notice}<X size={14}/></button>}
     </main>
   );
-}
-
-function Attachment({ path, name }: { path: string; name: string }) {
-  const [url, setUrl] = useState("");
-  useEffect(() => { let live=true; supabase.storage.from("chat-files").createSignedUrl(path, 3600).then(({data})=>{if(live&&data?.signedUrl)setUrl(data.signedUrl);}); return ()=>{live=false;}; }, [path]);
-  if (!url) return <span className="attachment-link"><Paperclip size={14}/> {name}</span>;
-  if (/\.(png|jpe?g|gif|webp)$/i.test(name)) return <a href={url} target="_blank" rel="noreferrer"><img className="attachment-image" src={url} alt={name}/></a>;
-  return <a className="attachment-link" href={url} target="_blank" rel="noreferrer"><Paperclip size={14}/> {name}</a>;
 }
